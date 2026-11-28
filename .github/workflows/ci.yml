@@ -1,0 +1,50 @@
+name: Godot CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-and-export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GODOT_VERSION: 4.4.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Godot and Windows templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          base="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install -m 755 "/tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot
+          curl --fail --location --retry 3 "$base/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.zip
+          unzip -q /tmp/templates.zip -d /tmp/godot-templates
+          mkdir -p "$HOME/.local/share/godot/export_templates"
+          mv /tmp/godot-templates/templates "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          godot --version
+      - name: Import project
+        run: godot --headless --editor --path . --import
+      - name: Smoke test
+        run: godot --headless --path . --script res://tests/smoke.gd
+      - name: Launch main scene
+        run: |
+          set -o pipefail
+          godot --headless --path . --quit-after 120 2>&1 | tee /tmp/runtime.log
+          if grep -E 'SCRIPT ERROR|Parse Error|^ERROR:' /tmp/runtime.log; then exit 1; fi
+      - name: Export Windows x64
+        run: |
+          mkdir -p build/windows
+          godot --headless --path . --export-release "Windows Portable" build/windows/AntColonyLive.exe
+          test -s build/windows/AntColonyLive.exe
+          test -s build/windows/AntColonyLive.pck
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AntColonyLive-v0.1A-Windows-x64
+          path: build/windows/
+          if-no-files-found: error
+          retention-days: 30
